@@ -21,7 +21,7 @@ def blend(target: Tensor, source: Tensor, mask: Tensor, corner_coord: Tensor, mi
     :param mask: A mask indicating which regions of the source should be blended (allowing for non-rectangular shapes).
         Must be equal in dimensions to source, excluding the channels dimension if present.
     :param corner_coord: The location in the target for the lower corner of the source to be blended. Is a spatial
-        coordinate, so does not include channels dimension.
+        coordinate, so does not include channels dimension. May be a tensor (on any device), list, tuple or array.
     :param mix_gradients: Whether the stronger gradient of the two images is used in the blended region. If false, the
         source gradient is always used. `True` behaves similar to the MIXED_CLONE flag for OpenCV's seamlessClone, while
         `False` acts like NORMAL_CLONE.
@@ -49,7 +49,7 @@ def blend(target: Tensor, source: Tensor, mask: Tensor, corner_coord: Tensor, mi
 
     # Determine dimensions to operate on
     chosen_dimensions = [d for d in range(num_dims) if d != channels_dim]
-    corner_dict = dict(zip(chosen_dimensions, corner_coord.numpy()))
+    corner_dict = dict(zip(chosen_dimensions, [int(c) for c in corner_coord]))
 
     result = target.clone()
     target = target[tuple([slice(corner_dict[i], corner_dict[i] + s_s) if i in chosen_dimensions else slice(None)
@@ -155,7 +155,7 @@ def blend_wide(target: Tensor, source: Tensor, mask: Tensor, corner_coord: Tenso
     if channels_dim is not None:
         channels_dim %= num_dims
     chosen_dimensions = [d for d in range(num_dims) if d != channels_dim]
-    corner_dict = dict(zip(chosen_dimensions, corner_coord.numpy()))
+    corner_dict = dict(zip(chosen_dimensions, [int(c) for c in corner_coord]))
 
     indices_to_blend = [slice(corner_dict[i], corner_dict[i] + s_s) if i in chosen_dimensions else slice(None)
                         for i, s_s in enumerate(source.shape)]
@@ -168,5 +168,5 @@ def blend_wide(target: Tensor, source: Tensor, mask: Tensor, corner_coord: Tenso
         del indices_to_blend[channels_dim]
     new_mask[tuple(indices_to_blend)] = mask
 
-    return blend(target, new_source, new_mask, torch.tensor([0] * len(chosen_dimensions)), mix_gradients, channels_dim,
+    return blend(target, new_source, new_mask, [0] * len(chosen_dimensions), mix_gradients, channels_dim,
                  green_function, integration_mode)

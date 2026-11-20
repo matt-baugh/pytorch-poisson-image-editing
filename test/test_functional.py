@@ -1,5 +1,6 @@
 from typing import Optional, Tuple
 
+import numpy as np
 import pytest
 import torch
 from torch import Tensor
@@ -54,3 +55,26 @@ def test_mismatched_device_raises(argument):
 
     with pytest.raises(ValueError, match=argument):
         blend(target, kwargs['source'], kwargs['mask'], corner, False, green_function=kwargs['green_function'])
+
+
+@pytest.mark.parametrize('corner_type', [list, tuple, np.array])
+def test_corner_coord_types(corner_type):
+    """`corner_coord` is an index, so any sequence of ints should work, not just a CPU tensor."""
+    target, source, mask, corner = make_blend_inputs(0)
+
+    expected = blend(target, source, mask.clone(), corner, False, channels_dim=0)
+    result = blend(target, source, mask.clone(), corner_type(corner.tolist()), False, channels_dim=0)
+
+    assert torch.equal(expected, result)
+
+
+@pytest.mark.gpu
+def test_blend_gpu_corner_on_gpu():
+    """Regression test: `corner_coord.numpy()` raised a TypeError for CUDA tensors."""
+    target, source, mask, corner = make_blend_inputs(0)
+    cpu_res = blend(target, source, mask.clone(), corner, False, channels_dim=0)
+
+    gpu_res = blend(target.cuda(), source.cuda(), mask.cuda(), corner.cuda(), False, channels_dim=0)
+
+    assert gpu_res.is_cuda
+    assert torch.allclose(cpu_res, gpu_res.cpu(), atol=1e-5)
