@@ -8,6 +8,8 @@ from torch import Tensor
 
 from pietorch import blend, CachedPoissonBlender
 
+from helpers import make_blend_inputs
+
 
 @pytest.fixture
 def setup_blend_objects() -> Tuple[Tensor, Tensor, Tensor, Tensor]:
@@ -118,3 +120,101 @@ def test_double_add_no_cache_increase(setup_blend_objects):
 
     cache.add_to_cache(source.shape, None)
     assert len(cache.green_function_cache) == 1, 'Duplicate key was added to cache.'
+
+
+# Fast, timing-independent checks on small inputs.
+
+@pytest.mark.parametrize('precompute', ['init_to_cache', 'add_to_cache'])
+@pytest.mark.parametrize('shape_type', [torch.Size, tuple])
+def test_precomputed_entry_is_reused(precompute, shape_type):
+    """`blend` must reuse a precomputed Green function rather than build a second cache entry."""
+    target, source, mask, corner = make_blend_inputs(None)
+    shape = shape_type(source.shape)
+
+    if precompute == 'init_to_cache':
+        cache = CachedPoissonBlender([(shape, None)])
+    else:
+        cache = CachedPoissonBlender()
+        cache.add_to_cache(shape, None)
+    assert len(cache.green_function_cache) == 1
+
+    cache_res = cache.blend(target, source, mask.clone(), corner, False)
+
+    assert len(cache.green_function_cache) == 1, 'Precomputed Green function was not reused.'
+    assert torch.allclose(cache_res, blend(target, source, mask.clone(), corner, False))
+
+
+@pytest.mark.parametrize('mix_gradients', [False, True])
+def test_cache_matches_blend_with_channels(mix_gradients):
+    target, source, mask, corner = make_blend_inputs(0)
+
+    cache_res = CachedPoissonBlender().blend(target, source, mask.clone(), corner, mix_gradients, channels_dim=0)
+    func_res = blend(target, source, mask.clone(), corner, mix_gradients, channels_dim=0)
+
+    assert torch.allclose(cache_res, func_res)
+
+
+def test_repeated_blend_uses_one_entry():
+    target, source, mask, corner = make_blend_inputs(None)
+    cache = CachedPoissonBlender()
+
+    res_1 = cache.blend(target, source, mask.clone(), corner, False)
+    res_2 = cache.blend(target, source, mask.clone(), corner, False)
+
+    assert len(cache.green_function_cache) == 1
+    assert torch.equal(res_1, res_2)
+
+
+def test_list_shape_is_accepted():
+    """Shapes given as lists used to raise `TypeError: unhashable type: 'list'`."""
+    target, source, mask, corner = make_blend_inputs(None)
+    cache = CachedPoissonBlender([(list(source.shape), None)])
+
+    cache.blend(target, source, mask.clone(), corner, False)
+
+    assert len(cache.green_function_cache) == 1
+
+
+def test_add_to_cache_returns_cached_green_function():
+    _, source, _, _ = make_blend_inputs(None)
+    cache = CachedPoissonBlender()
+
+    green_function = cache.add_to_cache(source.shape, None)
+
+    assert isinstance(green_function, Tensor)
+    assert cache.add_to_cache(source.shape, None) is green_function
+
+
+@pytest.mark.gpu
+def test_cache_on_gpu_matches_cpu():
+    """Regression test: the cache always built Green functions on the CPU, so GPU inputs raised a ValueError."""
+    target, source, mask, corner = make_blend_inputs(0)
+    cpu_res = blend(target, source, mask.clone(), corner, False, channels_dim=0)
+
+    gpu_res = CachedPoissonBlender().blend(target.cuda(), source.cuda(), mask.cuda(), corner, False, channels_dim=0)
+
+    assert gpu_res.is_cuda
+    assert torch.allclose(cpu_res, gpu_res.cpu(), atol=1e-5)
+
+
+@pytest.mark.gpu
+def test_cache_keeps_separate_entries_per_device():
+    target, source, mask, corner = make_blend_inputs(None)
+    cache = CachedPoissonBlender()
+
+    cache.blend(target, source, mask.clone(), corner, False)
+    cache.blend(target.cuda(), source.cuda(), mask.cuda(), corner, False)
+
+    assert len(cache.green_function_cache) == 2
+    assert {g.device.type for g in cache.green_function_cache.values()} == {'cpu', 'cuda'}
+
+
+@pytest.mark.gpu
+def test_init_to_cache_on_gpu_is_reused():
+    """`device='cuda'` must resolve to the same key as `target.device` (cuda:0), so `blend` reuses the entry."""
+    target, source, mask, corner = make_blend_inputs(None)
+    cache = CachedPoissonBlender([(source.shape, None)], device='cuda')
+
+    cache.blend(target.cuda(), source.cuda(), mask.cuda(), corner, False)
+
+    assert len(cache.green_function_cache) == 1
