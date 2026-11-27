@@ -163,7 +163,7 @@ def blend_wide(target: Tensor, source: Tensor, mask: Tensor, corner_coord: Tenso
     new_source = torch.zeros_like(target)
     new_source[tuple(indices_to_blend)] = source
 
-    new_mask = torch.zeros([target.shape[d] for d in chosen_dimensions])
+    new_mask = torch.zeros([target.shape[d] for d in chosen_dimensions], device=target.device)
     if channels_dim is not None:
         del indices_to_blend[channels_dim]
     new_mask[tuple(indices_to_blend)] = mask
