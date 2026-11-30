@@ -135,7 +135,7 @@ def blend_wide_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, c
                      green_function: Optional[np.ndarray] = None, integration_mode: str = 'origin') -> np.ndarray:
     # Zero edges of mask, to avoid artefacts
     for d in range(len(mask.shape)):
-        mask[tuple([[0, -1] if i == d else slice(None) for i, s in range(len(mask.shape))])] = 0
+        mask[tuple([[0, -1] if i == d else slice(None) for i in range(len(mask.shape))])] = 0
 
     num_dims = len(target.shape)
     if channels_dim is not None:
