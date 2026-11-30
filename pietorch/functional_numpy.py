@@ -10,6 +10,18 @@ from .utils import PAD_AMOUNT, construct_dirac_laplacian, zero_mask_edges, check
     check_green_function_shape
 
 
+def _is_float(array: np.ndarray) -> bool:
+    return np.issubdtype(array.dtype, np.floating)
+
+
+def _cast_to(values: np.ndarray, dtype) -> np.ndarray:
+    """Cast blended values to `dtype`, rounding and clipping to its range if it is an integer type."""
+    if not np.issubdtype(dtype, np.integer):
+        return values.astype(dtype)
+    info = np.iinfo(dtype)
+    return np.clip(np.round(values), info.min, info.max).astype(dtype)
+
+
 def blend_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner_coord: np.ndarray, mix_gradients: bool,
                 channels_dim: Optional[int] = None, green_function: Optional[np.ndarray] = None,
                 integration_mode: str = 'origin') -> np.ndarray:
@@ -39,9 +51,11 @@ def blend_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner
 
     # Determine dimensions to operate on
     chosen_dimensions = [d for d in range(num_dims) if d != channels_dim]
-    corner_dict = dict(zip(chosen_dimensions, corner_coord))
+    corner_dict = dict(zip(chosen_dimensions, [int(c) for c in corner_coord]))
 
     result = target.copy()
+    float_dtype = target.dtype if _is_float(target) else np.float64
+    target, source, mask = (x if _is_float(x) else x.astype(float_dtype) for x in (target, source, mask))
     target = target[tuple([slice(corner_dict[i], corner_dict[i] + s_s) if i in chosen_dimensions else slice(None)
                            for i, s_s in enumerate(source.shape)])]
 
@@ -98,7 +112,7 @@ def blend_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner
 
     res_indices = tuple([slice(corner_dict[i] + 1, corner_dict[i] + s_s - 1) if i in chosen_dimensions else slice(None)
                          for i, s_s in enumerate(source.shape)])
-    result[res_indices] = np.real(inner_blended - integration_constant)
+    result[res_indices] = _cast_to(np.real(inner_blended - integration_constant), result.dtype)
     return result
 
 
@@ -136,7 +150,7 @@ def blend_wide_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, c
     check_blend_inputs(target, source, mask, corner_coord, channels_dim)
     mask = zero_mask_edges(mask)
     chosen_dimensions = [d for d in range(num_dims) if d != channels_dim]
-    corner_dict = dict(zip(chosen_dimensions, corner_coord))
+    corner_dict = dict(zip(chosen_dimensions, [int(c) for c in corner_coord]))
 
     indices_to_blend = [slice(corner_dict[i], corner_dict[i] + s_s) if i in chosen_dimensions else slice(None)
                         for i, s_s in enumerate(source.shape)]
@@ -166,9 +180,11 @@ def blend_dst_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, co
 
     # Determine dimensions to operate on
     chosen_dimensions = [d for d in range(num_dims) if d != channels_dim]
-    corner_dict = dict(zip(chosen_dimensions, corner_coord))
+    corner_dict = dict(zip(chosen_dimensions, [int(c) for c in corner_coord]))
 
     result = target.copy()
+    float_dtype = target.dtype if _is_float(target) else np.float64
+    target, source, mask = (x if _is_float(x) else x.astype(float_dtype) for x in (target, source, mask))
     target = target[tuple([slice(corner_dict[i], corner_dict[i] + s_s) if i in chosen_dimensions else slice(None)
                            for i, s_s in enumerate(source.shape)])]
 
@@ -230,5 +246,5 @@ def blend_dst_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, co
 
     res_indices = tuple([slice(corner_dict[i] + 1, corner_dict[i] + 1 + s_s) if i in chosen_dimensions else slice(None)
                          for i, s_s in enumerate(blended.shape)])
-    result[res_indices] = blended
+    result[res_indices] = _cast_to(blended, result.dtype)
     return result

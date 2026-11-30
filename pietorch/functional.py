@@ -12,6 +12,14 @@ stability_value = 1e-8
 INTEGRATION_MODES = ['origin']
 
 
+def _cast_to(values: Tensor, dtype: torch.dtype) -> Tensor:
+    """Cast blended values to `dtype`, rounding and clipping to its range if it is an integer type."""
+    if dtype.is_floating_point:
+        return values.to(dtype)
+    info = torch.iinfo(dtype)
+    return values.round().clamp(info.min, info.max).to(dtype)
+
+
 def blend(target: Tensor, source: Tensor, mask: Tensor, corner_coord: Tensor, mix_gradients: bool,
           channels_dim: Optional[int] = None, green_function: Optional[Tensor] = None,
           integration_mode: str = 'origin') -> Tensor:
@@ -54,6 +62,8 @@ def blend(target: Tensor, source: Tensor, mask: Tensor, corner_coord: Tensor, mi
     corner_dict = dict(zip(chosen_dimensions, [int(c) for c in corner_coord]))
 
     result = target.clone()
+    float_dtype = target.dtype if target.is_floating_point() else torch.get_default_dtype()
+    target, source, mask = (x if x.is_floating_point() else x.to(float_dtype) for x in (target, source, mask))
     target = target[tuple([slice(corner_dict[i], corner_dict[i] + s_s) if i in chosen_dimensions else slice(None)
                            for i, s_s in enumerate(source.shape)])]
 
@@ -114,7 +124,7 @@ def blend(target: Tensor, source: Tensor, mask: Tensor, corner_coord: Tensor, mi
 
     res_indices = tuple([slice(corner_dict[i] + 1, corner_dict[i] + s_s - 1) if i in chosen_dimensions else slice(None)
                          for i, s_s in enumerate(source.shape)])
-    result[res_indices] = torch.real(inner_blended - integration_constant)
+    result[res_indices] = _cast_to(torch.real(inner_blended - integration_constant), result.dtype)
     return result
 
 

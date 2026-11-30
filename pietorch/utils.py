@@ -36,7 +36,10 @@ def check_blend_inputs(target, source, mask, corner_coord, channels_dim):
     if len(corner_coord) != len(chosen_dimensions):
         raise ValueError(f'corner_coord must have one entry per spatial dimension ({len(chosen_dimensions)}, '
                          f'excluding any channels dimension), got {len(corner_coord)}.')
-    for d, c in zip(chosen_dimensions, [int(c) for c in corner_coord]):
+    for d, c in zip(chosen_dimensions, corner_coord):
+        if int(c) != c:
+            raise ValueError(f'corner_coord must contain whole numbers, got {float(c)} for dimension {d}.')
+        c = int(c)
         if c < 0:
             raise ValueError(f'corner_coord must not be negative, got {c} for dimension {d}.')
         if c + source.shape[d] > target.shape[d]:
