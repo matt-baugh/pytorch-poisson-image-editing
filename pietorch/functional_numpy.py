@@ -6,7 +6,8 @@ from scipy.fft import fftn, ifftn
 from scipy import ndimage
 
 from .functional import stability_value, INTEGRATION_MODES
-from .utils import PAD_AMOUNT, construct_dirac_laplacian, zero_mask_edges
+from .utils import PAD_AMOUNT, construct_dirac_laplacian, zero_mask_edges, check_blend_inputs, \
+    check_green_function_shape
 
 
 def blend_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner_coord: np.ndarray, mix_gradients: bool,
@@ -32,8 +33,9 @@ def blend_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner
     num_dims = len(target.shape)
     if channels_dim is not None:
         channels_dim %= num_dims
-    assert integration_mode in INTEGRATION_MODES, f'Invalid integration mode {integration_mode}, should be one of ' \
-                                                  f'{INTEGRATION_MODES}'
+    if integration_mode not in INTEGRATION_MODES:
+        raise ValueError(f'Invalid integration mode {integration_mode}, should be one of {INTEGRATION_MODES}')
+    check_blend_inputs(target, source, mask, corner_coord, channels_dim)
 
     # Determine dimensions to operate on
     chosen_dimensions = [d for d in range(num_dims) if d != channels_dim]
@@ -78,14 +80,7 @@ def blend_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner
     if green_function is None:
         green_function = construct_green_function_numpy(laplacian.shape, channels_dim, requires_pad=False)
     else:
-        for d in range(num_dims):
-            if d in chosen_dimensions:
-                assert green_function.shape[d] == laplacian.shape[d], f'Green function has mismatched shape on ' \
-                                                                      f'dimension {d}: expected {laplacian.shape[d]},' \
-                                                                      f' got {green_function.shape[d]}.'
-            else:
-                assert green_function.shape[d] == 1, f'Green function should have size 1 in non-chosen dimension ' \
-                                                     f'{d}: has {green_function.shape[d]}.'
+        check_green_function_shape(green_function, laplacian.shape, chosen_dimensions)
 
     # Apply green function convolution
     init_blended = ifftn(fftn(laplacian, axes=chosen_dimensions) * green_function, axes=chosen_dimensions)
@@ -95,7 +90,7 @@ def blend_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner
         integration_constant = init_blended[tuple([slice(1) if i in chosen_dimensions else slice(None)
                                                    for i in range(num_dims)])]
     else:
-        assert False, 'Invalid integration constant, how did you get here?'
+        raise ValueError(f'Invalid integration mode {integration_mode}, should be one of {INTEGRATION_MODES}')
 
     # Leave out padding + border, to avoid artefacts
     inner_blended = init_blended[tuple([slice(PAD_AMOUNT + 1, -PAD_AMOUNT - 1) if i in chosen_dimensions else slice(None)
@@ -131,11 +126,11 @@ def construct_green_function_numpy(shape: Tuple[int], channels_dim: int = None, 
 def blend_wide_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner_coord: np.ndarray,
                      mix_gradients: bool, channels_dim: Optional[int] = None,
                      green_function: Optional[np.ndarray] = None, integration_mode: str = 'origin') -> np.ndarray:
-    mask = zero_mask_edges(mask)
-
     num_dims = len(target.shape)
     if channels_dim is not None:
         channels_dim %= num_dims
+    check_blend_inputs(target, source, mask, corner_coord, channels_dim)
+    mask = zero_mask_edges(mask)
     chosen_dimensions = [d for d in range(num_dims) if d != channels_dim]
     corner_dict = dict(zip(chosen_dimensions, corner_coord))
 
@@ -162,7 +157,10 @@ def blend_dst_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, co
 
     num_dims = len(target.shape)
     if channels_dim is not None:
-        channels_dim %= num_dims    # Determine dimensions to operate on
+        channels_dim %= num_dims
+    check_blend_inputs(target, source, mask, corner_coord, channels_dim)
+
+    # Determine dimensions to operate on
     chosen_dimensions = [d for d in range(num_dims) if d != channels_dim]
     corner_dict = dict(zip(chosen_dimensions, corner_coord))
 

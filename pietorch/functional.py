@@ -5,7 +5,8 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor
 
-from .utils import PAD_AMOUNT, construct_dirac_laplacian, zero_mask_edges
+from .utils import PAD_AMOUNT, construct_dirac_laplacian, zero_mask_edges, check_blend_inputs, \
+    check_green_function_shape
 
 stability_value = 1e-8
 INTEGRATION_MODES = ['origin']
@@ -34,8 +35,8 @@ def blend(target: Tensor, source: Tensor, mask: Tensor, corner_coord: Tensor, mi
     num_dims = len(target.shape)
     if channels_dim is not None:
         channels_dim %= num_dims
-    assert integration_mode in INTEGRATION_MODES, f'Invalid integration mode {integration_mode}, should be one of ' \
-                                                  f'{INTEGRATION_MODES}'
+    if integration_mode not in INTEGRATION_MODES:
+        raise ValueError(f'Invalid integration mode {integration_mode}, should be one of {INTEGRATION_MODES}')
 
     device_check_dict = {'source': source.device, 'mask': mask.device, 'green_function':
         green_function.device if green_function is not None else None}
@@ -46,6 +47,7 @@ def blend(target: Tensor, source: Tensor, mask: Tensor, corner_coord: Tensor, mi
             continue
         if device != target_device:
             raise ValueError(f"target and {tensor} expected to be on the same device, found {target_device} and {device}!")
+    check_blend_inputs(target, source, mask, corner_coord, channels_dim)
 
     # Determine dimensions to operate on
     chosen_dimensions = [d for d in range(num_dims) if d != channels_dim]
@@ -93,14 +95,7 @@ def blend(target: Tensor, source: Tensor, mask: Tensor, corner_coord: Tensor, mi
     if green_function is None:
         green_function = construct_green_function(laplacian.shape, channels_dim, requires_pad=False, device=target_device)
     else:
-        for d in range(num_dims):
-            if d in chosen_dimensions:
-                assert green_function.shape[d] == laplacian.shape[d], f'Green function has mismatched shape on ' \
-                                                                      f'dimension {d}: expected {laplacian.shape[d]},' \
-                                                                      f' got {green_function.shape[d]}.'
-            else:
-                assert green_function.shape[d] == 1, f'Green function should have size 1 in non-chosen dimension ' \
-                                                     f'{d}: has {green_function.shape[d]}.'
+        check_green_function_shape(green_function, laplacian.shape, chosen_dimensions)
 
     # Apply green function convolution
     init_blended = torch.fft.ifftn(torch.fft.fftn(laplacian, dim=chosen_dimensions) * green_function,
@@ -111,7 +106,7 @@ def blend(target: Tensor, source: Tensor, mask: Tensor, corner_coord: Tensor, mi
         integration_constant = init_blended[tuple([slice(1) if i in chosen_dimensions else slice(None)
                                                    for i in range(num_dims)])]
     else:
-        assert False, 'Invalid integration constant, how did you get here?'
+        raise ValueError(f'Invalid integration mode {integration_mode}, should be one of {INTEGRATION_MODES}')
 
     # Leave out padding + border, to avoid artefacts
     inner_blended = init_blended[tuple([slice(PAD_AMOUNT + 1, -PAD_AMOUNT - 1) if i in chosen_dimensions else slice(None)
@@ -147,11 +142,11 @@ def construct_green_function(shape: Tuple[int], channels_dim: int = None, requir
 def blend_wide(target: Tensor, source: Tensor, mask: Tensor, corner_coord: Tensor, mix_gradients: bool,
                channels_dim: Optional[int] = None, green_function: Optional[Tensor] = None,
                integration_mode: str = 'origin') -> Tensor:
-    mask = zero_mask_edges(mask)
-
     num_dims = len(target.shape)
     if channels_dim is not None:
         channels_dim %= num_dims
+    check_blend_inputs(target, source, mask, corner_coord, channels_dim)
+    mask = zero_mask_edges(mask)
     chosen_dimensions = [d for d in range(num_dims) if d != channels_dim]
     corner_dict = dict(zip(chosen_dimensions, [int(c) for c in corner_coord]))
 
