@@ -179,12 +179,15 @@ def blend_dst_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, co
     Unlike `blend`, this keeps the source region's border fixed to the target's values (Dirichlet boundary conditions),
     which suits images whose boundaries do not match.
 
-    The solver follows OpenCV's seamlessClone, and given the same inputs reproduces its NORMAL_CLONE result exactly.
-    The differences are in how inputs are prepared and results returned:
+    The solver follows OpenCV's seamlessClone. The differences are:
 
+    - At the mask's edges, a pair of neighbouring pixels uses the source gradient if either pixel is in the mask, as
+      in eq. 7 of Perez et al. 2003, so the result does not depend on the images' orientation. seamlessClone only
+      checks the first pixel of each pair, which moves the top and left edges of the mask by half a pixel compared
+      with the bottom and right. The results differ most at the mask's edges.
     - The mask is used as given, to leave the user in control of it; only its outermost border is set to 0.
-      seamlessClone also erodes the mask by 3 pixels (3 iterations with a 3x3 kernel) before blending. To reproduce its
-      output, erode the mask the same way first.
+      seamlessClone also erodes the mask by 3 pixels (3 iterations with a 3x3 kernel) before blending. To match its
+      output more closely, erode the mask the same way first.
     - The source is placed by its corner. seamlessClone crops the source to the mask's bounding box and centres it on a
       point.
     - Integer results are rounded to the nearest value, which is more faithful to the solution. seamlessClone truncates.
@@ -232,10 +235,14 @@ def blend_dst_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, co
         source_grads = [np.where(np.abs(t_g) > np.abs(s_g), t_g, s_g)
                         for t_g, s_g in zip(target_grads, source_grads)]
 
+    # Each forward difference spans pixels i and i + 1, and uses the source gradient if either is in the mask, as in
+    # eq. 7 of Perez et al. 2003. Taking only pixel i (as OpenCV does) shifts the mask's edges by half a pixel, so the
+    # result changes when the images are flipped. The mask's border is 0, so np.roll wrapping round is harmless.
+    pair_masks = [np.maximum(mask, np.roll(mask, -1, axis=a)) for a in range(mask.ndim)]
     if channels_dim is not None:
-        mask = np.expand_dims(mask, channels_dim)
+        pair_masks = [np.expand_dims(m, channels_dim) for m in pair_masks]
 
-    blended_grads = [t_g * (1 - mask) + s_g * mask for t_g, s_g in zip(target_grads, source_grads)]
+    blended_grads = [t_g * (1 - m) + s_g * m for t_g, s_g, m in zip(target_grads, source_grads, pair_masks)]
 
     # Compute laplacian
     grad_kernel_2 = np.array([-1, 1, 0])
