@@ -136,7 +136,11 @@ def construct_green_function(shape: Tuple[int], channels_dim: int = None, requir
 
     dirac_kernel_fft = torch.fft.fftn(dirac_kernel, dim=chosen_dimensions)
     laplace_kernel_fft = torch.fft.fftn(laplace_kernel, dim=chosen_dimensions)
-    return -dirac_kernel_fft / (laplace_kernel_fft + stability_value)
+    green_function = -dirac_kernel_fft / (laplace_kernel_fft + stability_value)
+    # The Laplacian kernel is 0 at DC, so the inverse is undefined there. The DC term only adds a constant to the
+    # result, which the integration constant removes, so set it to 0 rather than leaving -1 / stability_value.
+    green_function[(0,) * num_dims] = 0
+    return green_function
 
 
 def blend_wide(target: Tensor, source: Tensor, mask: Tensor, corner_coord: Tensor, mix_gradients: bool,
