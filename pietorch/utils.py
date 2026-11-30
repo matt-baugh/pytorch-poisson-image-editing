@@ -3,6 +3,17 @@ from typing import Tuple
 PAD_AMOUNT = 4
 
 
+def zero_mask_edges(mask):
+    """Return a copy of `mask` with its outermost border set to 0, to avoid artefacts. The input is not modified.
+
+    Works for both PyTorch tensors (copied with `clone`, so gradients still flow) and NumPy arrays.
+    """
+    mask = mask.clone() if hasattr(mask, 'clone') else mask.copy()
+    for d in range(mask.ndim):
+        mask[tuple([[0, -1] if i == d else slice(None) for i in range(mask.ndim)])] = 0
+    return mask
+
+
 def construct_dirac_laplacian(lib, shape: Tuple[int], channels_dim: int = None, requires_pad: bool = True, device=None):
     num_dims = len(shape)
     chosen_dimensions = [d for d in range(num_dims) if d != channels_dim]

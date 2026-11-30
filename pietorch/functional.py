@@ -5,7 +5,7 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor
 
-from .utils import PAD_AMOUNT, construct_dirac_laplacian
+from .utils import PAD_AMOUNT, construct_dirac_laplacian, zero_mask_edges
 
 stability_value = 1e-8
 INTEGRATION_MODES = ['origin']
@@ -55,9 +55,7 @@ def blend(target: Tensor, source: Tensor, mask: Tensor, corner_coord: Tensor, mi
     target = target[tuple([slice(corner_dict[i], corner_dict[i] + s_s) if i in chosen_dimensions else slice(None)
                            for i, s_s in enumerate(source.shape)])]
 
-    # Zero edges of mask, to avoid artefacts
-    for d in range(len(mask.shape)):
-        mask[tuple([[0, -1] if i == d else slice(None) for i in range(len(mask.shape))])] = 0
+    mask = zero_mask_edges(mask)
 
     # Pad images in operating dimensions
     pad_amounts = [PAD_AMOUNT if d in chosen_dimensions else 0 for d in range(num_dims)]
@@ -149,9 +147,7 @@ def construct_green_function(shape: Tuple[int], channels_dim: int = None, requir
 def blend_wide(target: Tensor, source: Tensor, mask: Tensor, corner_coord: Tensor, mix_gradients: bool,
                channels_dim: Optional[int] = None, green_function: Optional[Tensor] = None,
                integration_mode: str = 'origin') -> Tensor:
-    # Zero edges of mask, to avoid artefacts
-    for d in range(len(mask.shape)):
-        mask[tuple([[0, -1] if i == d else slice(None) for i in range(len(mask.shape))])] = 0
+    mask = zero_mask_edges(mask)
 
     num_dims = len(target.shape)
     if channels_dim is not None:

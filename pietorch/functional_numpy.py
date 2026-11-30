@@ -6,7 +6,7 @@ from scipy.fft import fftn, ifftn
 from scipy import ndimage
 
 from .functional import stability_value, INTEGRATION_MODES
-from .utils import PAD_AMOUNT, construct_dirac_laplacian
+from .utils import PAD_AMOUNT, construct_dirac_laplacian, zero_mask_edges
 
 
 def blend_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner_coord: np.ndarray, mix_gradients: bool,
@@ -43,9 +43,7 @@ def blend_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner
     target = target[tuple([slice(corner_dict[i], corner_dict[i] + s_s) if i in chosen_dimensions else slice(None)
                            for i, s_s in enumerate(source.shape)])]
 
-    # Zero edges of mask, to avoid artefacts
-    for d in range(len(mask.shape)):
-        mask[tuple([[0, -1] if i == d else slice(None) for i in range(len(mask.shape))])] = 0
+    mask = zero_mask_edges(mask)
 
     # Pad images in operating dimensions
     pad_amounts = [PAD_AMOUNT if d in chosen_dimensions else 0 for d in range(num_dims)]
@@ -133,9 +131,7 @@ def construct_green_function_numpy(shape: Tuple[int], channels_dim: int = None, 
 def blend_wide_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner_coord: np.ndarray,
                      mix_gradients: bool, channels_dim: Optional[int] = None,
                      green_function: Optional[np.ndarray] = None, integration_mode: str = 'origin') -> np.ndarray:
-    # Zero edges of mask, to avoid artefacts
-    for d in range(len(mask.shape)):
-        mask[tuple([[0, -1] if i == d else slice(None) for i in range(len(mask.shape))])] = 0
+    mask = zero_mask_edges(mask)
 
     num_dims = len(target.shape)
     if channels_dim is not None:
@@ -174,9 +170,7 @@ def blend_dst_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, co
     target = target[tuple([slice(corner_dict[i], corner_dict[i] + s_s) if i in chosen_dimensions else slice(None)
                            for i, s_s in enumerate(source.shape)])]
 
-    # Zero edges of mask, to avoid artefacts
-    for d in range(len(mask.shape)):
-        mask[tuple([[0, -1] if i == d else slice(s) for i, s in enumerate(mask.shape)])] = 0
+    mask = zero_mask_edges(mask)
 
     # Compute gradients
     grad_kernel_1 = np.array([0, -1, 1])
