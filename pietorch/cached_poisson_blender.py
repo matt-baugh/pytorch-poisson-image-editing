@@ -44,6 +44,9 @@ class CachedPoissonBlender:
             # Resolve the default device, or e.g. 'cuda' -> 'cuda:0', so keys match `target.device`.
             device = torch.empty(0, device=device).device
 
+        if channels_dim is not None:
+            channels_dim %= len(shape)  # So -1 and ndim - 1 share an entry
+
         cache_key = (tuple(shape), channels_dim, device)
         if cache_key not in self.green_function_cache:
             self.green_function_cache[cache_key] = construct_green_function(shape, channels_dim, requires_pad=True,

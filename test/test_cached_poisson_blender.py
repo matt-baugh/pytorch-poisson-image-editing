@@ -218,3 +218,33 @@ def test_init_to_cache_on_gpu_is_reused():
     cache.blend(target.cuda(), source.cuda(), mask.cuda(), corner, False)
 
     assert len(cache.green_function_cache) == 1
+
+
+def test_init_to_cache_with_channels_is_reused():
+    target, source, mask, corner = make_blend_inputs(0)
+    cache = CachedPoissonBlender([(source.shape, 0)])
+
+    cache_res = cache.blend(target, source, mask.clone(), corner, False, channels_dim=0)
+
+    assert len(cache.green_function_cache) == 1
+    assert torch.allclose(cache_res, blend(target, source, mask.clone(), corner, False, channels_dim=0))
+
+
+@pytest.mark.parametrize('mix_gradients', [False, True])
+def test_cache_negative_channels_dim_matches_blend(mix_gradients):
+    """Regression test: the cache built the Green function with the raw negative `channels_dim`, which raised."""
+    target, source, mask, corner = make_blend_inputs(-1)
+
+    cache_res = CachedPoissonBlender().blend(target, source, mask.clone(), corner, mix_gradients, channels_dim=-1)
+    func_res = blend(target, source, mask.clone(), corner, mix_gradients, channels_dim=-1)
+
+    assert torch.allclose(cache_res, func_res)
+
+
+def test_cache_negative_and_positive_channels_dim_share_entry():
+    target, source, mask, corner = make_blend_inputs(-1)
+    cache = CachedPoissonBlender([(source.shape, -1)])
+
+    cache.blend(target, source, mask.clone(), corner, False, channels_dim=2)
+
+    assert len(cache.green_function_cache) == 1

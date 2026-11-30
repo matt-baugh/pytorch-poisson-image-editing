@@ -15,8 +15,7 @@ def test_precomputed_green_function_matches_default(channels_dim, mix_gradients)
     Regression test: a truthiness check on the `green_function` tensor made every call that passed one raise.
     """
     target, source, mask, corner = make_blend_inputs(channels_dim)
-    norm_channels_dim = None if channels_dim is None else channels_dim % source.dim()
-    green_function = construct_green_function(source.shape, norm_channels_dim, requires_pad=True)
+    green_function = construct_green_function(source.shape, channels_dim, requires_pad=True)
 
     default_res = blend(target, source, mask.clone(), corner, mix_gradients, channels_dim)
     precomputed_res = blend(target, source, mask.clone(), corner, mix_gradients, channels_dim,
@@ -113,3 +112,14 @@ def test_blend_wide_gpu_matches_cpu(channels_dim):
     # Looser than the `blend` GPU test: the Green function is built in float32, and its low-frequency terms amplify
     # FFT rounding error, which is larger with cuFFT on this bigger (72x72) grid. Observed CPU/GPU gap is ~3e-5.
     assert torch.allclose(cpu_res, gpu_res.cpu(), atol=1e-4)
+
+
+@pytest.mark.parametrize('channels_dim', [-1, -3])
+def test_construct_green_function_negative_channels_dim(channels_dim):
+    """Regression test: a negative `channels_dim` was not normalised, so every dimension was treated as spatial."""
+    shape = (3, 24, 24) if channels_dim == -3 else (24, 24, 3)
+    expected = construct_green_function(shape, channels_dim % len(shape), requires_pad=True)
+
+    result = construct_green_function(shape, channels_dim, requires_pad=True)
+
+    assert torch.equal(expected, result)

@@ -119,6 +119,8 @@ def construct_green_function_numpy(shape: Tuple[int], channels_dim: int = None, 
     :return: Green function in the Fourier domain.
     """
     num_dims = len(shape)
+    if channels_dim is not None:
+        channels_dim %= num_dims
     chosen_dimensions = [d for d in range(num_dims) if d != channels_dim]
 
     dirac_kernel, laplace_kernel = construct_dirac_laplacian(np, shape, channels_dim, requires_pad)
