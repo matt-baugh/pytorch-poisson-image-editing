@@ -34,8 +34,10 @@ def blend_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner
     :param corner_coord: The location in the target for the lower corner of the source to be blended. Is a spatial
         coordinate, so does not include channels dimension.
     :param mix_gradients: Whether the stronger gradient of the two images is used in the blended region. If false, the
-        source gradient is always used. `True` behaves similar to the MIXED_CLONE flag for OpenCV's seamlessClone, while
-        `False` acts like NORMAL_CLONE.
+        source gradient is always used, like the NORMAL_CLONE flag for OpenCV's seamlessClone. If true, follows the
+        mixed-gradients rule of Perez et al. 2003 (eq. 13): separately for each dimension, the target gradient is used
+        where it is strictly stronger than the source gradient. This is similar in purpose to MIXED_CLONE, but OpenCV
+        uses a different rule to choose between the gradients.
     :param channels_dim: Optional, indicates a channels dimension, which should not be blended over.
     :param green_function: Optional, precomputed Green function to be used.
     :param integration_mode: Method of computing the integration constant. Probably should not be touched.
@@ -79,7 +81,7 @@ def blend_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner
 
     # Blend gradients, MIXING IS DONE AT INDIVIDUAL DIMENSION LEVEL!
     if mix_gradients:
-        source_grads = [np.where(np.abs(t_g) >= np.abs(s_g), t_g, s_g)
+        source_grads = [np.where(np.abs(t_g) > np.abs(s_g), t_g, s_g)
                         for t_g, s_g in zip(target_grads, source_grads)]
 
     if channels_dim is not None:
@@ -172,6 +174,36 @@ def blend_wide_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, c
 # https://web.media.mit.edu/~raskar/photo/code.pdf
 def blend_dst_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner_coord: np.ndarray,
                     mix_gradients: bool, channels_dim: Optional[int] = None):
+    """Use Poisson blending to integrate the source image into the target image, solving with a Discrete Sine Transform.
+
+    Unlike `blend`, this keeps the source region's border fixed to the target's values (Dirichlet boundary conditions),
+    which suits images whose boundaries do not match.
+
+    The solver follows OpenCV's seamlessClone, and given the same inputs reproduces its NORMAL_CLONE result exactly.
+    The differences are in how inputs are prepared and results returned:
+
+    - The mask is used as given, to leave the user in control of it; only its outermost border is set to 0.
+      seamlessClone also erodes the mask by 3 pixels (3 iterations with a 3x3 kernel) before blending. To reproduce its
+      output, erode the mask the same way first.
+    - The source is placed by its corner. seamlessClone crops the source to the mask's bounding box and centres it on a
+      point.
+    - Integer results are rounded to the nearest value, which is more faithful to the solution. seamlessClone truncates.
+    - With `mix_gradients=True`, the gradients are chosen by the rule from the original paper (see `mix_gradients`).
+      MIXED_CLONE uses a different rule.
+
+    :param target: The image to be blended into.
+    :param source: The image to be blended. Must have the same number of dimensions as target.
+    :param mask: A mask indicating which regions of the source should be blended (allowing for non-rectangular shapes).
+        Must be equal in dimensions to source, excluding the channels dimension if present.
+    :param corner_coord: The location in the target for the lower corner of the source to be blended. Is a spatial
+        coordinate, so does not include channels dimension.
+    :param mix_gradients: Whether the stronger gradient of the two images is used in the blended region. If false, the
+        source gradient is always used. If true, follows the mixed-gradients rule of Perez et al. 2003 (eq. 13):
+        separately for each dimension, the target gradient is used where it is strictly stronger than the source
+        gradient.
+    :param channels_dim: Optional, indicates a channels dimension, which should not be blended over.
+    :return: The result of blending the source into the target.
+    """
 
     num_dims = len(target.shape)
     if channels_dim is not None:
@@ -197,7 +229,7 @@ def blend_dst_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, co
 
     # Blend gradients, MIXING IS DONE AT INDIVIDUAL DIMENSION LEVEL!
     if mix_gradients:
-        source_grads = [np.where(np.abs(t_g) >= np.abs(s_g), t_g, s_g)
+        source_grads = [np.where(np.abs(t_g) > np.abs(s_g), t_g, s_g)
                         for t_g, s_g in zip(target_grads, source_grads)]
 
     if channels_dim is not None:

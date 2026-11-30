@@ -32,8 +32,10 @@ def blend(target: Tensor, source: Tensor, mask: Tensor, corner_coord: Tensor, mi
     :param corner_coord: The location in the target for the lower corner of the source to be blended. Is a spatial
         coordinate, so does not include channels dimension. May be a tensor (on any device), list, tuple or array.
     :param mix_gradients: Whether the stronger gradient of the two images is used in the blended region. If false, the
-        source gradient is always used. `True` behaves similar to the MIXED_CLONE flag for OpenCV's seamlessClone, while
-        `False` acts like NORMAL_CLONE.
+        source gradient is always used, like the NORMAL_CLONE flag for OpenCV's seamlessClone. If true, follows the
+        mixed-gradients rule of Perez et al. 2003 (eq. 13): separately for each dimension, the target gradient is used
+        where it is strictly stronger than the source gradient. This is similar in purpose to MIXED_CLONE, but OpenCV
+        uses a different rule to choose between the gradients.
     :param channels_dim: Optional, indicates a channels dimension, which should not be blended over.
     :param green_function: Optional, precomputed Green function to be used.
     :param integration_mode: Method of computing the integration constant. Probably should not be touched.
@@ -88,7 +90,7 @@ def blend(target: Tensor, source: Tensor, mask: Tensor, corner_coord: Tensor, mi
 
     # Blend gradients, MIXING IS DONE AT INDIVIDUAL DIMENSION LEVEL!
     if mix_gradients:
-        source_grads = [torch.where(torch.ge(torch.abs(t_g), torch.abs(s_g)), t_g, s_g)
+        source_grads = [torch.where(torch.gt(torch.abs(t_g), torch.abs(s_g)), t_g, s_g)
                         for t_g, s_g in zip(target_grads, source_grads)]
 
     if channels_dim is not None:
