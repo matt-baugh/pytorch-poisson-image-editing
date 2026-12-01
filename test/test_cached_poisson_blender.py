@@ -1,4 +1,3 @@
-from time import time
 from typing import Tuple
 
 import pytest
@@ -6,6 +5,8 @@ import numpy as np
 import torch
 from torch import Tensor
 
+import pietorch.cached_poisson_blender
+import pietorch.functional
 from pietorch import blend, CachedPoissonBlender
 
 from helpers import make_blend_inputs
@@ -13,22 +14,16 @@ from helpers import make_blend_inputs
 
 @pytest.fixture
 def setup_blend_objects() -> Tuple[Tensor, Tensor, Tensor, Tensor]:
+    """A large target, with a ring-shaped source of radius 50 in the centre of a 500x500 patch."""
     target = torch.ones(1000, 1000)
 
-    source = torch.zeros(500, 500)
-    mask = torch.zeros_like(source, dtype=torch.float)
-    radii = centre = np.array(source.shape) // 2
+    yy, xx = np.mgrid[-250:250, -250:250]
+    distance = np.sqrt(yy ** 2 + xx ** 2)
+    inside = distance <= 50
+    source = torch.from_numpy(np.where(inside, np.sin(distance * np.pi / 5) / 4, 0)).float()
+    mask = torch.from_numpy(inside).float()
 
     corner = torch.tensor([250, 250])
-
-    for i in range(-radii[0], radii[0]):
-        for j in range(-radii[1], radii[1]):
-            distance = np.sqrt(i ** 2 + j ** 2)
-            if distance <= 50:
-                coord = tuple(np.array([i, j]) + centre)
-                source[coord] = np.sin(distance * np.pi / 5) / 4
-                mask[coord] = 1
-
     return target, source, mask, corner
 
 
@@ -41,59 +36,50 @@ def test_cache_results_same(setup_blend_objects):
     assert torch.allclose(func_res, cache_res)
 
 
-def test_automatic_cache_is_faster(setup_blend_objects):
+@pytest.fixture
+def green_function_builds(monkeypatch):
+    """Counts the Green functions built, whether by the cache or by `blend` itself (when it isn't given one)."""
+    builds = []
 
+    def counting(wrapped):
+        def construct(*args, **kwargs):
+            builds.append(args[0])
+            return wrapped(*args, **kwargs)
+        return construct
+
+    monkeypatch.setattr(pietorch.cached_poisson_blender, 'construct_green_function',
+                        counting(pietorch.cached_poisson_blender.construct_green_function))
+    monkeypatch.setattr(pietorch.functional, 'construct_green_function',
+                        counting(pietorch.functional.construct_green_function))
+    return builds
+
+
+# The cache saves time by building each Green function once, so these check that directly, rather than timing it.
+
+def test_automatic_cache_builds_green_function_once(setup_blend_objects, green_function_builds):
     cache = CachedPoissonBlender()
 
-    start_uncached = time()
     res_1 = cache.blend(*setup_blend_objects, True)
-    uncached_time = time() - start_uncached
-
-    assert len(cache.green_function_cache) == 1, 'Green function has not been added to cache.'
-
-    start_cached = time()
     res_2 = cache.blend(*setup_blend_objects, True)
-    cached_time = time() - start_cached
 
-    assert cached_time < uncached_time
-    assert torch.allclose(res_1, res_2)
+    assert len(green_function_builds) == 1
+    assert torch.equal(res_1, res_2)
 
 
-def test_precompute_is_faster(setup_blend_objects):
-
-    start_uncached = time()
-    func_res = blend(*setup_blend_objects, True)
-    uncached_time = time() - start_uncached
-
+@pytest.mark.parametrize('precompute', ['init_to_cache', 'add_to_cache'])
+def test_precomputed_green_function_is_not_rebuilt(setup_blend_objects, green_function_builds, precompute):
     _, source, _, _ = setup_blend_objects
-    cache = CachedPoissonBlender([(source.shape, None)])
-    assert len(cache.green_function_cache) == 1, 'Green function has not been added to cache.'
+    if precompute == 'init_to_cache':
+        cache = CachedPoissonBlender([(source.shape, None)])
+    else:
+        cache = CachedPoissonBlender()
+        cache.add_to_cache(source.shape, None)
+    assert len(green_function_builds) == 1
 
-    start_cached = time()
-    res_2 = cache.blend(*setup_blend_objects, True)
-    cached_time = time() - start_cached
+    res = cache.blend(*setup_blend_objects, True)
 
-    assert cached_time < uncached_time
-    assert torch.allclose(func_res, res_2)
-
-
-def test_manual_cache_faster(setup_blend_objects):
-
-    start_uncached = time()
-    func_res = blend(*setup_blend_objects, True)
-    uncached_time = time() - start_uncached
-
-    _, source, _, _ = setup_blend_objects
-    cache = CachedPoissonBlender()
-    cache.add_to_cache(source.shape, None)
-    assert len(cache.green_function_cache) == 1, 'Green function has not been added to cache.'
-
-    start_cached = time()
-    res_2 = cache.blend(*setup_blend_objects, True)
-    cached_time = time() - start_cached
-
-    assert cached_time < uncached_time
-    assert torch.allclose(func_res, res_2)
+    assert len(green_function_builds) == 1, 'The Green function was built again.'
+    assert torch.allclose(res, blend(*setup_blend_objects, True))
 
 
 def test_clear_cache(setup_blend_objects):
@@ -248,3 +234,4 @@ def test_cache_negative_and_positive_channels_dim_share_entry():
     cache.blend(target, source, mask.clone(), corner, False, channels_dim=2)
 
     assert len(cache.green_function_cache) == 1
+
