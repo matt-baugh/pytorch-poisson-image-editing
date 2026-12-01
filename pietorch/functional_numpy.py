@@ -75,9 +75,10 @@ def blend_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner
         del pad[channels_dim]
     mask_pad = np.pad(mask, pad)
 
-    # Compute gradients
-    target_grads = np.gradient(target_pad, axis=chosen_dimensions)
-    source_grads = np.gradient(source_pad, axis=chosen_dimensions)
+    # Compute gradients as forward differences, between pixels i and i + 1. The padding is 0, so wrapping round is
+    # harmless.
+    target_grads = [np.roll(target_pad, -1, d) - target_pad for d in chosen_dimensions]
+    source_grads = [np.roll(source_pad, -1, d) - source_pad for d in chosen_dimensions]
 
     # Blend gradients, MIXING IS DONE AT INDIVIDUAL DIMENSION LEVEL!
     if mix_gradients:
@@ -87,10 +88,13 @@ def blend_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner
     if channels_dim is not None:
         mask_pad = np.expand_dims(mask_pad, channels_dim)
 
-    blended_grads = [t_g * (1 - mask_pad) + s_g * mask_pad for t_g, s_g in zip(target_grads, source_grads)]
+    # A pair of pixels uses the source gradient if either is in the mask, as in eq. 7 of Perez et al. 2003.
+    pair_masks = [np.maximum(mask_pad, np.roll(mask_pad, -1, d)) for d in chosen_dimensions]
+    blended_grads = [t_g * (1 - m) + s_g * m for t_g, s_g, m in zip(target_grads, source_grads, pair_masks)]
 
-    # Compute laplacian
-    laplacian = sum([np.gradient(grad, axis=grad_dim) for grad, grad_dim in zip(blended_grads, chosen_dimensions)])
+    # Backward differences of the forward differences give the 5-point Laplacian, which the Green function inverts
+    # exactly. Central differences would give a wider stencil, which the Green function turns into a blur.
+    laplacian = sum(grad - np.roll(grad, 1, d) for grad, d in zip(blended_grads, chosen_dimensions))
 
     # Compute green function if not provided
     if green_function is None:
