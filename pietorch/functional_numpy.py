@@ -150,6 +150,11 @@ def construct_green_function_numpy(shape: Tuple[int], channels_dim: int = None, 
 def blend_wide_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner_coord: np.ndarray,
                      mix_gradients: bool, channels_dim: Optional[int] = None,
                      green_function: Optional[np.ndarray] = None, integration_mode: str = 'origin') -> np.ndarray:
+    """Like `blend_numpy`, but solves over the entire target rather than only the source's region.
+
+    See `blend_wide` for details. Takes the same parameters as `blend_numpy`. A precomputed `green_function` must be
+    built for the target's shape, not the source's.
+    """
     num_dims = len(target.shape)
     if channels_dim is not None:
         channels_dim %= num_dims

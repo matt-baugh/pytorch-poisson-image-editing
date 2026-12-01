@@ -160,6 +160,16 @@ def construct_green_function(shape: Tuple[int], channels_dim: int = None, requir
 def blend_wide(target: Tensor, source: Tensor, mask: Tensor, corner_coord: Tensor, mix_gradients: bool,
                channels_dim: Optional[int] = None, green_function: Optional[Tensor] = None,
                integration_mode: str = 'origin') -> Tensor:
+    """Like `blend`, but solves over the entire target rather than only the source's region.
+
+    The source is placed in an image the size of the target, and the mask is extended with zeros, so outside the mask
+    the target's own gradients are followed. Changes to the target's values can then spread across the whole image,
+    which can integrate the source region more smoothly, at the cost of altering the target away from it. The target's
+    outermost border is kept.
+
+    Takes the same parameters as `blend`. A precomputed `green_function` must be built for the target's shape, not the
+    source's.
+    """
     num_dims = len(target.shape)
     if channels_dim is not None:
         channels_dim %= num_dims
