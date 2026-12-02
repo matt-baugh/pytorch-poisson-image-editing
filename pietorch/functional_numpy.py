@@ -6,7 +6,20 @@ from scipy.fft import fftn, ifftn
 from scipy import ndimage
 
 from .functional import stability_value, INTEGRATION_MODES
-from .utils import PAD_AMOUNT, construct_dirac_laplacian
+from .utils import PAD_AMOUNT, construct_dirac_laplacian, zero_mask_edges, check_blend_inputs, \
+    check_green_function_shape
+
+
+def _is_float(array: np.ndarray) -> bool:
+    return np.issubdtype(array.dtype, np.floating)
+
+
+def _cast_to(values: np.ndarray, dtype) -> np.ndarray:
+    """Cast blended values to `dtype`, rounding and clipping to its range if it is an integer type."""
+    if not np.issubdtype(dtype, np.integer):
+        return values.astype(dtype)
+    info = np.iinfo(dtype)
+    return np.clip(np.round(values), info.min, info.max).astype(dtype)
 
 
 def blend_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner_coord: np.ndarray, mix_gradients: bool,
@@ -21,8 +34,10 @@ def blend_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner
     :param corner_coord: The location in the target for the lower corner of the source to be blended. Is a spatial
         coordinate, so does not include channels dimension.
     :param mix_gradients: Whether the stronger gradient of the two images is used in the blended region. If false, the
-        source gradient is always used. `True` behaves similar to the MIXED_CLONE flag for OpenCV's seamlessClone, while
-        `False` acts like NORMAL_CLONE.
+        source gradient is always used, like the NORMAL_CLONE flag for OpenCV's seamlessClone. If true, follows the
+        mixed-gradients rule of Perez et al. 2003 (eq. 13): separately for each dimension, the target gradient is used
+        where it is strictly stronger than the source gradient. This is similar in purpose to MIXED_CLONE, but OpenCV
+        uses a different rule to choose between the gradients.
     :param channels_dim: Optional, indicates a channels dimension, which should not be blended over.
     :param green_function: Optional, precomputed Green function to be used.
     :param integration_mode: Method of computing the integration constant. Probably should not be touched.
@@ -32,20 +47,21 @@ def blend_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner
     num_dims = len(target.shape)
     if channels_dim is not None:
         channels_dim %= num_dims
-    assert integration_mode in INTEGRATION_MODES, f'Invalid integration mode {integration_mode}, should be one of ' \
-                                                  f'{INTEGRATION_MODES}'
+    if integration_mode not in INTEGRATION_MODES:
+        raise ValueError(f'Invalid integration mode {integration_mode}, should be one of {INTEGRATION_MODES}')
+    check_blend_inputs(target, source, mask, corner_coord, channels_dim)
 
     # Determine dimensions to operate on
     chosen_dimensions = [d for d in range(num_dims) if d != channels_dim]
-    corner_dict = dict(zip(chosen_dimensions, corner_coord))
+    corner_dict = dict(zip(chosen_dimensions, [int(c) for c in corner_coord]))
 
     result = target.copy()
+    float_dtype = target.dtype if _is_float(target) else np.float64
+    target, source, mask = (x if _is_float(x) else x.astype(float_dtype) for x in (target, source, mask))
     target = target[tuple([slice(corner_dict[i], corner_dict[i] + s_s) if i in chosen_dimensions else slice(None)
                            for i, s_s in enumerate(source.shape)])]
 
-    # Zero edges of mask, to avoid artefacts
-    for d in range(len(mask.shape)):
-        mask[tuple([[0, -1] if i == d else slice(None) for i in range(len(mask.shape))])] = 0
+    mask = zero_mask_edges(mask)
 
     # Pad images in operating dimensions
     pad_amounts = [PAD_AMOUNT if d in chosen_dimensions else 0 for d in range(num_dims)]
@@ -59,35 +75,32 @@ def blend_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner
         del pad[channels_dim]
     mask_pad = np.pad(mask, pad)
 
-    # Compute gradients
-    target_grads = np.gradient(target_pad, axis=chosen_dimensions)
-    source_grads = np.gradient(source_pad, axis=chosen_dimensions)
+    # Compute gradients as forward differences, between pixels i and i + 1. The padding is 0, so wrapping round is
+    # harmless.
+    target_grads = [np.roll(target_pad, -1, d) - target_pad for d in chosen_dimensions]
+    source_grads = [np.roll(source_pad, -1, d) - source_pad for d in chosen_dimensions]
 
     # Blend gradients, MIXING IS DONE AT INDIVIDUAL DIMENSION LEVEL!
     if mix_gradients:
-        source_grads = [np.where(np.abs(t_g) >= np.abs(s_g), t_g, s_g)
+        source_grads = [np.where(np.abs(t_g) > np.abs(s_g), t_g, s_g)
                         for t_g, s_g in zip(target_grads, source_grads)]
 
     if channels_dim is not None:
         mask_pad = np.expand_dims(mask_pad, channels_dim)
 
-    blended_grads = [t_g * (1 - mask_pad) + s_g * mask_pad for t_g, s_g in zip(target_grads, source_grads)]
+    # A pair of pixels uses the source gradient if either is in the mask, as in eq. 7 of Perez et al. 2003.
+    pair_masks = [np.maximum(mask_pad, np.roll(mask_pad, -1, d)) for d in chosen_dimensions]
+    blended_grads = [t_g * (1 - m) + s_g * m for t_g, s_g, m in zip(target_grads, source_grads, pair_masks)]
 
-    # Compute laplacian
-    laplacian = sum([np.gradient(grad, axis=grad_dim) for grad, grad_dim in zip(blended_grads, chosen_dimensions)])
+    # Backward differences of the forward differences give the 5-point Laplacian, which the Green function inverts
+    # exactly. Central differences would give a wider stencil, which the Green function turns into a blur.
+    laplacian = sum(grad - np.roll(grad, 1, d) for grad, d in zip(blended_grads, chosen_dimensions))
 
     # Compute green function if not provided
     if green_function is None:
         green_function = construct_green_function_numpy(laplacian.shape, channels_dim, requires_pad=False)
     else:
-        for d in range(num_dims):
-            if d in chosen_dimensions:
-                assert green_function.shape[d] == laplacian.shape[d], f'Green function has mismatched shape on ' \
-                                                                      f'dimension {d}: expected {laplacian.shape[d]},' \
-                                                                      f' got {green_function.shape[d]}.'
-            else:
-                assert green_function.shape[d] == 1, f'Green function should have size 1 in non-chosen dimension ' \
-                                                     f'{d}: has {green_function.shape[d]}.'
+        check_green_function_shape(green_function, laplacian.shape, chosen_dimensions)
 
     # Apply green function convolution
     init_blended = ifftn(fftn(laplacian, axes=chosen_dimensions) * green_function, axes=chosen_dimensions)
@@ -97,7 +110,7 @@ def blend_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner
         integration_constant = init_blended[tuple([slice(1) if i in chosen_dimensions else slice(None)
                                                    for i in range(num_dims)])]
     else:
-        assert False, 'Invalid integration constant, how did you get here?'
+        raise ValueError(f'Invalid integration mode {integration_mode}, should be one of {INTEGRATION_MODES}')
 
     # Leave out padding + border, to avoid artefacts
     inner_blended = init_blended[tuple([slice(PAD_AMOUNT + 1, -PAD_AMOUNT - 1) if i in chosen_dimensions else slice(None)
@@ -105,7 +118,7 @@ def blend_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner
 
     res_indices = tuple([slice(corner_dict[i] + 1, corner_dict[i] + s_s - 1) if i in chosen_dimensions else slice(None)
                          for i, s_s in enumerate(source.shape)])
-    result[res_indices] = np.real(inner_blended - integration_constant)
+    result[res_indices] = _cast_to(np.real(inner_blended - integration_constant), result.dtype)
     return result
 
 
@@ -119,27 +132,36 @@ def construct_green_function_numpy(shape: Tuple[int], channels_dim: int = None, 
     :return: Green function in the Fourier domain.
     """
     num_dims = len(shape)
+    if channels_dim is not None:
+        channels_dim %= num_dims
     chosen_dimensions = [d for d in range(num_dims) if d != channels_dim]
 
     dirac_kernel, laplace_kernel = construct_dirac_laplacian(np, shape, channels_dim, requires_pad)
 
     dirac_kernel_fft = fftn(dirac_kernel, axes=chosen_dimensions)
     laplace_kernel_fft = fftn(laplace_kernel, axes=chosen_dimensions)
-    return -dirac_kernel_fft / (laplace_kernel_fft + stability_value)
+    green_function = -dirac_kernel_fft / (laplace_kernel_fft + stability_value)
+    # The Laplacian kernel is 0 at DC, so the inverse is undefined there. The DC term only adds a constant to the
+    # result, which the integration constant removes, so set it to 0 rather than leaving -1 / stability_value.
+    green_function[(0,) * num_dims] = 0
+    return green_function
 
 
 def blend_wide_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner_coord: np.ndarray,
                      mix_gradients: bool, channels_dim: Optional[int] = None,
                      green_function: Optional[np.ndarray] = None, integration_mode: str = 'origin') -> np.ndarray:
-    # Zero edges of mask, to avoid artefacts
-    for d in range(len(mask.shape)):
-        mask[tuple([[0, -1] if i == d else slice(None) for i, s in range(len(mask.shape))])] = 0
+    """Like `blend_numpy`, but solves over the entire target rather than only the source's region.
 
+    See `blend_wide` for details. Takes the same parameters as `blend_numpy`. A precomputed `green_function` must be
+    built for the target's shape, not the source's.
+    """
     num_dims = len(target.shape)
     if channels_dim is not None:
         channels_dim %= num_dims
+    check_blend_inputs(target, source, mask, corner_coord, channels_dim)
+    mask = zero_mask_edges(mask)
     chosen_dimensions = [d for d in range(num_dims) if d != channels_dim]
-    corner_dict = dict(zip(chosen_dimensions, corner_coord))
+    corner_dict = dict(zip(chosen_dimensions, [int(c) for c in corner_coord]))
 
     indices_to_blend = [slice(corner_dict[i], corner_dict[i] + s_s) if i in chosen_dimensions else slice(None)
                         for i, s_s in enumerate(source.shape)]
@@ -161,20 +183,56 @@ def blend_wide_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, c
 # https://web.media.mit.edu/~raskar/photo/code.pdf
 def blend_dst_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, corner_coord: np.ndarray,
                     mix_gradients: bool, channels_dim: Optional[int] = None):
+    """Use Poisson blending to integrate the source image into the target image, solving with a Discrete Sine Transform.
+
+    Unlike `blend`, this keeps the source region's border fixed to the target's values (Dirichlet boundary conditions),
+    which suits images whose boundaries do not match.
+
+    The solver follows OpenCV's seamlessClone. The differences are:
+
+    - At the mask's edges, a pair of neighbouring pixels uses the source gradient if either pixel is in the mask, as
+      in eq. 7 of Perez et al. 2003, so the result does not depend on the images' orientation. seamlessClone only
+      checks the first pixel of each pair, which moves the top and left edges of the mask by half a pixel compared
+      with the bottom and right. The results differ most at the mask's edges.
+    - The mask is used as given, to leave the user in control of it; only its outermost border is set to 0.
+      seamlessClone also erodes the mask by 3 pixels (3 iterations with a 3x3 kernel) before blending. To match its
+      output more closely, erode the mask the same way first.
+    - The source is placed by its corner. seamlessClone crops the source to the mask's bounding box and centres it on a
+      point.
+    - Integer results are rounded to the nearest value, which is more faithful to the solution. seamlessClone truncates.
+    - With `mix_gradients=True`, the gradients are chosen by the rule from the original paper (see `mix_gradients`).
+      MIXED_CLONE uses a different rule.
+
+    :param target: The image to be blended into.
+    :param source: The image to be blended. Must have the same number of dimensions as target.
+    :param mask: A mask indicating which regions of the source should be blended (allowing for non-rectangular shapes).
+        Must be equal in dimensions to source, excluding the channels dimension if present.
+    :param corner_coord: The location in the target for the lower corner of the source to be blended. Is a spatial
+        coordinate, so does not include channels dimension.
+    :param mix_gradients: Whether the stronger gradient of the two images is used in the blended region. If false, the
+        source gradient is always used. If true, follows the mixed-gradients rule of Perez et al. 2003 (eq. 13):
+        separately for each dimension, the target gradient is used where it is strictly stronger than the source
+        gradient.
+    :param channels_dim: Optional, indicates a channels dimension, which should not be blended over.
+    :return: The result of blending the source into the target.
+    """
 
     num_dims = len(target.shape)
     if channels_dim is not None:
-        channels_dim %= num_dims    # Determine dimensions to operate on
+        channels_dim %= num_dims
+    check_blend_inputs(target, source, mask, corner_coord, channels_dim)
+
+    # Determine dimensions to operate on
     chosen_dimensions = [d for d in range(num_dims) if d != channels_dim]
-    corner_dict = dict(zip(chosen_dimensions, corner_coord))
+    corner_dict = dict(zip(chosen_dimensions, [int(c) for c in corner_coord]))
 
     result = target.copy()
+    float_dtype = target.dtype if _is_float(target) else np.float64
+    target, source, mask = (x if _is_float(x) else x.astype(float_dtype) for x in (target, source, mask))
     target = target[tuple([slice(corner_dict[i], corner_dict[i] + s_s) if i in chosen_dimensions else slice(None)
                            for i, s_s in enumerate(source.shape)])]
 
-    # Zero edges of mask, to avoid artefacts
-    for d in range(len(mask.shape)):
-        mask[tuple([[0, -1] if i == d else slice(s) for i, s in enumerate(mask.shape)])] = 0
+    mask = zero_mask_edges(mask)
 
     # Compute gradients
     grad_kernel_1 = np.array([0, -1, 1])
@@ -183,13 +241,17 @@ def blend_dst_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, co
 
     # Blend gradients, MIXING IS DONE AT INDIVIDUAL DIMENSION LEVEL!
     if mix_gradients:
-        source_grads = [np.where(np.abs(t_g) >= np.abs(s_g), t_g, s_g)
+        source_grads = [np.where(np.abs(t_g) > np.abs(s_g), t_g, s_g)
                         for t_g, s_g in zip(target_grads, source_grads)]
 
+    # Each forward difference spans pixels i and i + 1, and uses the source gradient if either is in the mask, as in
+    # eq. 7 of Perez et al. 2003. Taking only pixel i (as OpenCV does) shifts the mask's edges by half a pixel, so the
+    # result changes when the images are flipped. The mask's border is 0, so np.roll wrapping round is harmless.
+    pair_masks = [np.maximum(mask, np.roll(mask, -1, axis=a)) for a in range(mask.ndim)]
     if channels_dim is not None:
-        mask = np.expand_dims(mask, channels_dim)
+        pair_masks = [np.expand_dims(m, channels_dim) for m in pair_masks]
 
-    blended_grads = [t_g * (1 - mask) + s_g * mask for t_g, s_g in zip(target_grads, source_grads)]
+    blended_grads = [t_g * (1 - m) + s_g * m for t_g, s_g, m in zip(target_grads, source_grads, pair_masks)]
 
     # Compute laplacian
     grad_kernel_2 = np.array([-1, 1, 0])
@@ -232,5 +294,5 @@ def blend_dst_numpy(target: np.ndarray, source: np.ndarray, mask: np.ndarray, co
 
     res_indices = tuple([slice(corner_dict[i] + 1, corner_dict[i] + 1 + s_s) if i in chosen_dimensions else slice(None)
                          for i, s_s in enumerate(blended.shape)])
-    result[res_indices] = blended
+    result[res_indices] = _cast_to(blended, result.dtype)
     return result
