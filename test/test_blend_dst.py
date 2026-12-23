@@ -6,9 +6,11 @@ reference) are in their own files.
 """
 import numpy as np
 import pytest
+import scipy.fft
 import torch
 
 from pietorch import blend_dst, blend_dst_numpy
+from pietorch.functional import _dst1
 
 from helpers import make_blend_inputs
 
@@ -73,3 +75,17 @@ def test_gradients_match_finite_differences():
     mask = (torch.rand(7, 8, generator=generator) > 0.4).double()
 
     assert torch.autograd.gradcheck(lambda t, s: blend_dst(t, s, mask, [2, 1], False), (target, source))
+
+
+@pytest.mark.parametrize('length', [1, 2, 3, 4, 5, 8, 17, 64, 99])
+@pytest.mark.parametrize('dim', [0, 1, 2])
+def test_dst1_matches_scipy(length, dim):
+    """The DST-I helper against SciPy, for odd and even lengths (its output interleaves two halves) and each dim."""
+    shape = [3, 4, 5]
+    shape[dim] = length
+    x = np.random.default_rng(length).uniform(-1, 1, size=shape)
+
+    result = _dst1(torch.from_numpy(x), dim).numpy()
+
+    expected = scipy.fft.dst(x, type=1, axis=dim)
+    assert np.abs(result - expected).max() < 1e-12 * max(1, length)
