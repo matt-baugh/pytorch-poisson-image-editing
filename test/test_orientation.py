@@ -1,4 +1,4 @@
-"""Blending should not depend on which way round the images are, across all five implementations.
+"""Blending should not depend on which way round the images are, across all six implementations.
 
 Flipping the target, source and mask along a spatial dimension (and moving the corner to match), then flipping the
 result back, should give the same result as blending the originals.
@@ -10,11 +10,11 @@ channel). These tests ignore that constant, and check that the result is otherwi
 import numpy as np
 import pytest
 
-from pietorch import blend, blend_wide, blend_numpy, blend_wide_numpy, blend_dst_numpy
+from pietorch import blend, blend_wide, blend_dst, blend_numpy, blend_wide_numpy, blend_dst_numpy
 
 from helpers import make_blend_inputs
 
-TORCH_FUNCTIONS = [blend, blend_wide]
+TORCH_FUNCTIONS = [blend, blend_wide, blend_dst]
 NUMPY_FUNCTIONS = [blend_numpy, blend_wide_numpy, blend_dst_numpy]
 ALL_FUNCTIONS = TORCH_FUNCTIONS + NUMPY_FUNCTIONS
 

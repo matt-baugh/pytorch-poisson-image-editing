@@ -1,6 +1,7 @@
-"""`blend_dst_numpy` against a direct sparse solve of the discrete Poisson equation (eq. 7 of Perez et al. 2003).
+"""The DST blends (`blend_dst` and `blend_dst_numpy`) against a direct sparse solve of the discrete Poisson equation
+(eq. 7 of Perez et al. 2003).
 
-The reference shares no code with `blend_dst_numpy` and uses no Fourier transforms: it writes out one equation per
+The reference shares no code with either and uses no Fourier transforms: it writes out one equation per
 unknown pixel and solves the system with a sparse LU decomposition.
 """
 import itertools
@@ -10,7 +11,9 @@ import pytest
 from scipy.sparse import lil_matrix
 from scipy.sparse.linalg import spsolve
 
-from pietorch import blend_dst_numpy
+import torch
+
+from pietorch import blend_dst, blend_dst_numpy
 
 
 def guidance(t_diff, s_diff, pair_mask, mix_gradients):
@@ -23,7 +26,7 @@ def guidance(t_diff, s_diff, pair_mask, mix_gradients):
 def reference_blend(target, source, mask, corner, mix_gradients):
     """Solve eq. 7 inside the source's rectangle, with its 1px border fixed to the target. Single channel, any number
     of dimensions. A pair of neighbouring pixels takes the source's gradient if either is in the mask (or the larger
-    of the two, for a soft mask), and the target's otherwise. Like `blend_dst_numpy`, the mask's border is ignored."""
+    of the two, for a soft mask), and the target's otherwise. Like the DST blends, the mask's border is ignored."""
     region = tuple(slice(c, c + s) for c, s in zip(corner, source.shape))
     t = target[region].astype(np.float64)
     s = source.astype(np.float64)
@@ -60,6 +63,17 @@ CASES = {
 }
 
 
+DST_FUNCTIONS = [blend_dst, blend_dst_numpy]
+
+
+def call(blend_fn, target, source, mask, corner, mix_gradients, channels_dim=None):
+    """Call `blend_fn` with float64 NumPy inputs, converted to tensors for `blend_dst`."""
+    if blend_fn is blend_dst:
+        target, source, mask = (torch.from_numpy(np.ascontiguousarray(x)) for x in (target, source, mask))
+        return blend_fn(target, source, mask, corner, mix_gradients, channels_dim).numpy()
+    return blend_fn(target, source, mask, np.array(corner), mix_gradients, channels_dim)
+
+
 def make_inputs(case, mask_kind, seed=0):
     target_shape, source_shape, corner = CASES[case]
     rng = np.random.default_rng(seed)
@@ -74,21 +88,23 @@ def make_inputs(case, mask_kind, seed=0):
     return target, source, mask, corner
 
 
+@pytest.mark.parametrize('blend_fn', DST_FUNCTIONS, ids=lambda f: f.__name__)
 @pytest.mark.parametrize('case', CASES)
 @pytest.mark.parametrize('mask_kind', ['full', 'random', 'soft'])
 @pytest.mark.parametrize('mix_gradients', [False, True], ids=['source', 'mixed'])
-def test_matches_sparse_reference(case, mask_kind, mix_gradients):
+def test_matches_sparse_reference(blend_fn, case, mask_kind, mix_gradients):
     target, source, mask, corner = make_inputs(case, mask_kind)
     expected = reference_blend(target, source, mask, corner, mix_gradients)
 
-    result = blend_dst_numpy(target, source, mask, np.array(corner), mix_gradients)
+    result = call(blend_fn, target, source, mask, corner, mix_gradients)
 
     assert np.abs(result - expected).max() < 1e-10
 
 
+@pytest.mark.parametrize('blend_fn', DST_FUNCTIONS, ids=lambda f: f.__name__)
 @pytest.mark.parametrize('channels_dim', [0, -1])
 @pytest.mark.parametrize('mix_gradients', [False, True], ids=['source', 'mixed'])
-def test_channels_match_sparse_reference(channels_dim, mix_gradients):
+def test_channels_match_sparse_reference(blend_fn, channels_dim, mix_gradients):
     """Each channel is solved on its own, as in the paper."""
     target, source, mask, corner = make_inputs('2d', 'random')
     rng = np.random.default_rng(1)
@@ -97,7 +113,7 @@ def test_channels_match_sparse_reference(channels_dim, mix_gradients):
     expected = np.stack([reference_blend(t, s, mask, corner, mix_gradients) for t, s in zip(targets, sources)],
                         axis=channels_dim)
 
-    result = blend_dst_numpy(np.stack(targets, axis=channels_dim), np.stack(sources, axis=channels_dim), mask,
-                             np.array(corner), mix_gradients, channels_dim)
+    result = call(blend_fn, np.stack(targets, axis=channels_dim), np.stack(sources, axis=channels_dim), mask, corner,
+                  mix_gradients, channels_dim)
 
     assert np.abs(result - expected).max() < 1e-10

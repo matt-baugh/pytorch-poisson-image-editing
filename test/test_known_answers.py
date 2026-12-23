@@ -1,13 +1,13 @@
-"""Known answers from the discrete Poisson equation (eq. 7 of Perez et al. 2003), across all five implementations."""
+"""Known answers from the discrete Poisson equation (eq. 7 of Perez et al. 2003), across all six implementations."""
 import numpy as np
 import pytest
 import torch
 
-from pietorch import blend, blend_wide, blend_numpy, blend_wide_numpy, blend_dst_numpy
+from pietorch import blend, blend_wide, blend_dst, blend_numpy, blend_wide_numpy, blend_dst_numpy
 
 from helpers import make_blend_inputs
 
-TORCH_FUNCTIONS = [blend, blend_wide]
+TORCH_FUNCTIONS = [blend, blend_wide, blend_dst]
 NUMPY_FUNCTIONS = [blend_numpy, blend_wide_numpy, blend_dst_numpy]
 ALL_FUNCTIONS = TORCH_FUNCTIONS + NUMPY_FUNCTIONS
 
@@ -27,19 +27,19 @@ def call(blend_fn, target, source, mask, corner, mix_gradients, channels_dim):
     return np.asarray(blend_fn(target, source, mask, corner, mix_gradients, channels_dim))
 
 
+@pytest.mark.parametrize('blend_fn', [blend_dst, blend_dst_numpy], ids=lambda f: f.__name__)
 @pytest.mark.parametrize('channels_dim', [None, 0])
 @pytest.mark.parametrize('mix_gradients', [False, True], ids=['source', 'mixed'])
-def test_adding_a_ramp_to_the_source_changes_nothing(channels_dim, mix_gradients):
+def test_adding_a_ramp_to_the_source_changes_nothing(blend_fn, channels_dim, mix_gradients):
     """A ramp has a constant gradient, so it adds nothing to the guidance field's divergence inside the mask. With a
     full mask and the border fixed to the target, the result is then the target.
 
-    Only `blend_dst_numpy` fixes the border. The FFT implementations solve for it too, so the ramp's gradient changes
-    the result there, and they are not expected to pass.
+    Only the DST implementations fix the border. The FFT implementations solve for it too, so the ramp's gradient
+    changes the result there, and they are not expected to pass.
 
     Regression test: pairs of pixels crossing the mask's top and left edges used the target's gradient, while those
     crossing the bottom and right edges used the source's, so the ramp showed up along the top and left edges.
     """
-    blend_fn = blend_dst_numpy
     target, patch, mask, corner = inputs(channels_dim)
     yy, xx = torch.meshgrid(torch.arange(24.0), torch.arange(24.0), indexing='ij')
     ramp = (0.01 * yy + 0.02 * xx).double()

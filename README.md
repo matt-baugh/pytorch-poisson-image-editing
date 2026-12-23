@@ -10,11 +10,12 @@ Fast, n-dimensional Poisson image editing.
 
 Recommendations:
  - For blending images with consistent boundaries, use `blend`, the Green Function Convolution implementation. 
- - For images with inconsistent boundaries, use `blend_dst_numpy`.
+ - For images with inconsistent boundaries, use `blend_dst`, the Discrete Sine Transform implementation.
 
 Main interface:
  - `blend`: primary entrypoint, blends source image into target image at specified coordinates.
- - `blend_dst_numpy`: entrypoint for DST-based blending (currently only available in NumPy).
+ - `blend_dst`: entrypoint for DST-based blending. Runs on the GPU, and gradients flow through it.
+   - `blend_dst_numpy`: A NumPy implementation of `blend_dst`.
  - `CachedPoissonBlender`: calls `blend` but caches the Green function, so should be faster if you're repeatedly
 blending source patches of equal size, as you will only need to construct the Green function once.
  - `blend_numpy`: A NumPy implementation of `blend`.
@@ -27,7 +28,7 @@ Why use it?
  - You using it makes me feel like I'm contributing to the world.
 
 Differences from OpenCV's `seamlessClone`:
- - `blend_dst_numpy` uses the same solver as `seamlessClone`, but at the mask's edges it follows
+ - `blend_dst` and `blend_dst_numpy` use the same solver as `seamlessClone`, but at the mask's edges they follow
    [the original paper](https://dl.acm.org/doi/10.1145/882262.882269) (eq. 7): a pair of neighbouring pixels uses the
    source's gradient if either pixel is in the mask. `seamlessClone` only checks the first pixel of each pair, which
    shifts the top and left edges of the mask by half a pixel, so its result changes if the images are flipped. The

@@ -1,13 +1,13 @@
-"""How the blend functions handle the dtypes of their inputs, across all five implementations."""
+"""How the blend functions handle the dtypes of their inputs, across all six implementations."""
 import numpy as np
 import pytest
 import torch
 
-from pietorch import blend, blend_wide, blend_numpy, blend_wide_numpy, blend_dst_numpy
+from pietorch import blend, blend_wide, blend_dst, blend_numpy, blend_wide_numpy, blend_dst_numpy
 
 from helpers import make_blend_inputs
 
-TORCH_FUNCTIONS = [blend, blend_wide]
+TORCH_FUNCTIONS = [blend, blend_wide, blend_dst]
 NUMPY_FUNCTIONS = [blend_numpy, blend_wide_numpy, blend_dst_numpy]
 ALL_FUNCTIONS = TORCH_FUNCTIONS + NUMPY_FUNCTIONS
 FUNCTION_IDS = lambda f: f.__name__

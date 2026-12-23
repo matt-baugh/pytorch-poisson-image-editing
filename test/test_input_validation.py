@@ -1,14 +1,14 @@
-"""Checks on the shapes and placement of the blend inputs, across all five implementations."""
+"""Checks on the shapes and placement of the blend inputs, across all six implementations."""
 import numpy as np
 import pytest
 import torch
 
-from pietorch import (blend, blend_wide, blend_numpy, blend_wide_numpy, blend_dst_numpy, construct_green_function,
-                      construct_green_function_numpy)
+from pietorch import (blend, blend_wide, blend_dst, blend_numpy, blend_wide_numpy, blend_dst_numpy,
+                      construct_green_function, construct_green_function_numpy)
 
 from helpers import make_blend_inputs
 
-TORCH_FUNCTIONS = [blend, blend_wide]
+TORCH_FUNCTIONS = [blend, blend_wide, blend_dst]
 NUMPY_FUNCTIONS = [blend_numpy, blend_wide_numpy, blend_dst_numpy]
 ALL_FUNCTIONS = TORCH_FUNCTIONS + NUMPY_FUNCTIONS
 GREEN_FUNCTION_FUNCTIONS = [blend, blend_wide, blend_numpy, blend_wide_numpy]
