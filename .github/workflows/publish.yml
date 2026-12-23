@@ -1,0 +1,58 @@
+name: Publish to PyPI
+
+# Runs when a GitHub release is published. The release's tag must match the version in pyproject.toml (e.g. v0.1.0).
+# Uploads use PyPI's trusted publishing, so no token is stored: the pie-torch project on PyPI must list this repository,
+# this workflow (publish.yml) and the `pypi` environment as a trusted publisher.
+on:
+  release:
+    types: [published]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Check the tag matches the package version
+        run: |
+          version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Release tag $GITHUB_REF_NAME doesn't match pyproject.toml version $version (expected v$version)"
+            exit 1
+          fi
+
+      - name: Build
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build
+
+      # Test the built wheel rather than the source tree. Running pytest (not python -m pytest) keeps the repository root
+      # off sys.path, so the tests import the installed package.
+      - name: Test the wheel
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install dist/*.whl pytest
+          pytest test -q -ra
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write  # Needed for trusted publishing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - uses: pypa/gh-action-pypi-publish@release/v1

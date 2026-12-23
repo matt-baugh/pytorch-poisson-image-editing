@@ -26,6 +26,18 @@ Why use it?
    (unlike `seamlessClone`, which only operates on 8-bit 3-channel images).
  - You using it makes me feel like I'm contributing to the world.
 
+Differences from OpenCV's `seamlessClone`:
+ - `blend_dst_numpy` uses the same solver as `seamlessClone`, but at the mask's edges it follows
+   [the original paper](https://dl.acm.org/doi/10.1145/882262.882269) (eq. 7): a pair of neighbouring pixels uses the
+   source's gradient if either pixel is in the mask. `seamlessClone` only checks the first pixel of each pair, which
+   shifts the top and left edges of the mask by half a pixel, so its result changes if the images are flipped. The
+   results differ most at the mask's edges.
+ - The mask is used as given, to leave you in control of it. `seamlessClone` also erodes the mask by 3 pixels before
+   blending, so erode it yourself to match it more closely.
+ - Integer results are rounded to the nearest value, which is more faithful to the solution. `seamlessClone` truncates.
+ - Mixed gradients follow the rule from the original paper (eq. 13), choosing the stronger gradient separately in each
+   direction. `seamlessClone`'s `MIXED_CLONE` uses a different rule.
+
 ## Installation
 
 ### Using pip

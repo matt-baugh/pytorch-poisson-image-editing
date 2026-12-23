@@ -15,7 +15,7 @@ authors:
     orcid: 'https://orcid.org/0000-0001-6252-7658'
 repository-code: >-
   https://github.com/matt-baugh/pytorch-poisson-image-editing
-repository: 'https://pypi.org/project/pie-torch/0.0.1/'
+repository: 'https://pypi.org/project/pie-torch/'
 abstract: 'Fast, n-dimensional Poisson image editing.'
 keywords:
   - pytorch
